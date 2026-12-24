@@ -4,6 +4,7 @@ pub mod join;
 pub mod metadata;
 mod migrations;
 pub mod queries;
+pub mod review;
 
 use std::path::Path;
 
@@ -64,7 +65,11 @@ mod tests {
 
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(
-            "DROP TABLE joined_shows; PRAGMA user_version = 2;
+            "DROP TABLE joined_titles; DROP TABLE file_answers;
+             ALTER TABLE titles DROP COLUMN doubt;
+             ALTER TABLE titles DROP COLUMN reviewed;
+             ALTER TABLE titles DROP COLUMN matcher;
+             PRAGMA user_version = 2;
              INSERT INTO titles (kind, name_key, guessed_title) VALUES ('show', 'dark', 'Dark');",
         )
         .unwrap();

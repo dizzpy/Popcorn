@@ -1,12 +1,13 @@
 //! Fetching one title and storing the result. The database is only locked
 //! before and after the network requests, never during them.
 
-use crate::db::metadata::{self as store, Target};
+use crate::db::metadata::{self as store, Choice, Target};
 use crate::error::{AppError, AppResult};
 use crate::state::{read, unix_now, AppState};
 
 use super::cache::ImageCache;
 use super::fetch::{self, Api};
+use super::matcher::Match;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -69,14 +70,17 @@ fn fetch_and_store(
 ) -> AppResult<Outcome> {
     let known = match mode {
         Mode::Fix(tmdb_id) => Some(tmdb_id),
-        Mode::Auto | Mode::Manual => target.tmdb_id,
+        Mode::Auto | Mode::Manual => target.known_match(),
     };
-    let tmdb_id = match known {
-        Some(tmdb_id) => tmdb_id,
+    let found = match known {
+        Some(tmdb_id) => Match {
+            tmdb_id,
+            doubt: None,
+        },
         None => {
             match fetch::find_match(api, target.kind, &target.guessed_title, target.guessed_year)? {
-                Some(tmdb_id) => tmdb_id,
-                None => {
+                Some(found) if target.accepts(found) => found,
+                _ => {
                     store::mark_attempted(&state.db(), target, started)?;
                     return Ok(Outcome::NoMatch);
                 }
@@ -85,11 +89,15 @@ fn fetch_and_store(
     };
 
     let images = ImageCache::new(&state.data_dir);
-    let fetched = fetch::fetch(api, &images, target.kind, tmdb_id, &target.episodes)?;
+    let fetched = fetch::fetch(api, &images, target.kind, found.tmdb_id, &target.episodes)?;
+    let choice = match (mode, known) {
+        (Mode::Fix(_), _) => Choice::User,
+        (_, Some(_)) => Choice::Kept,
+        _ => Choice::Found(fetched.doubt(found.doubt, target)),
+    };
     // An incomplete result stays stale, so it is tried again.
     let fetched_at = if fetched.is_complete() { started } else { 0 };
-    let lock_match = matches!(mode, Mode::Fix(_));
-    let stored = state.with_db(|db| store::save(db, target, &fetched, fetched_at, lock_match))?;
+    let stored = state.with_db(|db| store::save(db, target, &fetched, fetched_at, choice))?;
     Ok(if stored {
         Outcome::Stored
     } else {

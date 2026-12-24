@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use super::parse::ParsedMedia;
 use super::shows::find_shows;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum TitleKind {
     Movie,
     Show,

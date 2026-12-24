@@ -7,8 +7,19 @@ follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Check files:** after a scan, a small note tells you if Popcorn is not sure about something. You
+  can confirm its guess, pick the right movie or show, type an episode number, or take a video that
+  is neither out of the library. One answer can cover a whole folder. Answers are kept and win over
+  every later scan. It works without a TMDB key, and is also in Settings > Library.
+
 ### Fixed
 
+- A movie no longer gets the poster and details of another one with the same name: the year has to
+  agree. Titles that have a year in their name are found too.
+- Episodes numbered in another order than on TMDB get the right name and picture, if the file has
+  the name of the episode.
 - On a Mac, the keyboard keeps working after leaving full screen. Before, keys such as `Esc` and
   `Space` did nothing until you clicked.
 - Home no longer blinks while posters and details are being fetched.

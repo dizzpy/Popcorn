@@ -114,6 +114,11 @@ itself.
 |---|---|---|---|
 | `tmdb_search` | `kind: "movie" \| "show", query: string` | [`TmdbSearchHit[]`](#tmdbsearchhit) | Used by the **Fix match** dialog. |
 | `fix_match` | `titleId: number, tmdbId: number` | | Links a title to a different TMDB entry. Resolves once the new metadata is stored. |
+| `list_review` | | [`Review`](#review) | What Popcorn is not sure about. |
+| `review_accept` | `titleIds: number[]` | | The titles are right. They are not asked about again. |
+| `review_answer` | `fileIds: number[], answer: { kind: "movie" \| "show", title: string, year: number \| null, tmdbId: number \| null, season: number \| null, episode: number \| null }` | | Says what files are. It wins over every later scan. `episode` is the number of the first file and the others follow in order; without it, files keep the numbers they have. |
+| `review_hide` | `fileIds: number[]` | | Takes files that are neither movies nor episodes out of the library. Nothing on disk changes. |
+| `review_unhide` | `paths: string[]` | | Brings hidden files back, with their watch progress. |
 | `refresh_title` | `titleId: number` | | Downloads a title's metadata again. Resolves when done. |
 | `refresh_all_metadata` | | | Queues every title for a refresh and returns immediately. |
 | `clear_image_cache` | | | Deletes all cached images and queues them to be downloaded again. |
@@ -284,6 +289,30 @@ Defined in [`commands.rs`](../src-tauri/src/commands.rs).
 | `year` | `number \| null` | |
 | `poster_url` | `string \| null` | A remote `https://image.tmdb.org` URL, not a cached path. |
 
+### Review
+
+Returned by `list_review`. Defined in [`db/review.rs`](../src-tauri/src/db/review.rs).
+
+| Field | Type | Description |
+|---|---|---|
+| `items` | [`ReviewItem[]`](#reviewitem) | In folder order. |
+| `hidden` | `{ path: string, filename: string, folder: string }[]` | Files taken out with `review_hide`. |
+| `total_files` | `number` | Videos in the library. |
+| `checking` | `boolean` | Titles are still being looked up, so the list may change by itself. |
+
+### ReviewItem
+
+| Field | Type | Description |
+|---|---|---|
+| `title_id` | `number` | |
+| `reason` | `"unnumbered" \| "folder" \| "year" \| "name" \| "several" \| "obscure" \| "seasons" \| "unknown"` | Why it is listed. |
+| `kind` | `"movie" \| "show"` | The best guess. An episode without a number is stored as a movie, but its guess is a show. |
+| `title`, `year`, `poster_path`, `overview`, `tmdb_id` | | The best guess. |
+| `season` | `number \| null` | Only for `unnumbered`. |
+| `file_title`, `file_year` | `string`, `number \| null` | What the file name says. |
+| `search` | `string` | What to search for first. |
+| `files` | `{ file_id: number, filename: string, folder: string, season: number \| null, episode: number \| null }[]` | |
+
 ### Opened
 
 Returned by `player_open`. Defined in [`player/mod.rs`](../src-tauri/src/player/mod.rs).
@@ -371,6 +400,7 @@ Defined in [`player/model.rs`](../src-tauri/src/player/model.rs).
 |---|---|---|
 | `scan://progress` | `{ found: number, done: boolean, error: string \| null }` | During a scan, and once with `done: true` at the end. |
 | `library://updated` | none | The library changed. Reload whatever is on screen. |
+| `library://settled` | none | Nothing is being looked up any more, so what `list_review` returns needs the user. |
 | `player://state` | `{ state: "playing" \| "paused" \| "buffering", volume: number, muted: boolean }` | When any of these values changes. |
 | `player://time` | `{ position: number, duration: number \| null }` | While playing, at most every 250 ms. |
 | `player://tracks` | `{ audio: Track[], subtitles: Track[] }` | When the track list or selection changes. See [`Track`](#track). |

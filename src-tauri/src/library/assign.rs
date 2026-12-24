@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use rusqlite::{params, Transaction};
 
-use super::group::{Identity, TitleGroup, TitleKind};
+use super::group::{Identity, TitleGroup};
 use super::scan::FoundFile;
 use crate::db::join;
 use crate::error::AppResult;
@@ -32,6 +32,13 @@ pub struct Entry {
     pub known: Option<KnownFile>,
     /// New, changed or back again.
     pub changed: bool,
+    pub said: Option<Said>,
+}
+
+/// The user said what the file is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Said {
+    pub tmdb_id: Option<i64>,
 }
 
 #[derive(Debug)]
@@ -39,6 +46,7 @@ struct Title {
     kind: String,
     name_key: String,
     locked: bool,
+    tmdb_id: Option<i64>,
 }
 
 type Group = TitleGroup<Entry>;
@@ -48,13 +56,12 @@ pub fn assign(tx: &Transaction<'_>, groups: &[Group], now: i64) -> AppResult<usi
     let titles = load_titles(tx)?;
     let joined = load_joined(tx)?;
 
-    // Joined shows keep going to the title they were joined into.
+    // Joined titles keep going to the title they were joined into.
     let mut targets: Vec<Option<i64>> = groups
         .iter()
         .map(|group| {
             joined
-                .get(&group.name_key)
-                .filter(|_| group.kind == TitleKind::Show)
+                .get(&(group.kind.as_str().to_string(), group.name_key.clone()))
                 .copied()
         })
         .collect();
@@ -82,7 +89,8 @@ pub fn assign(tx: &Transaction<'_>, groups: &[Group], now: i64) -> AppResult<usi
             }
             write_file(tx, title_id, identity, &entry.file, now)?;
             if let Some(known) = &entry.known {
-                if known.title_id != title_id {
+                // An answer is about one file, not about its old title.
+                if known.title_id != title_id && entry.said.is_none() {
                     let to = moves.entry(known.title_id).or_default();
                     *to.entry(title_id).or_default() += 1;
                 }
@@ -104,17 +112,39 @@ pub fn assign(tx: &Transaction<'_>, groups: &[Group], now: i64) -> AppResult<usi
     Ok(moved)
 }
 
+/// Set if the group only has files that the user said something about.
+fn said_of(group: &Group) -> Option<Said> {
+    let all = group.files.iter().all(|(_, entry)| entry.said.is_some());
+    group.files.first().filter(|_| all)?.1.said
+}
+
 /// Gives each group a title that exists, if one fits. The user's own matches
 /// come first, then the title with the most files in common.
+///
+/// A file that was put somewhere by the user says nothing about the title it
+/// was in before. A group of only such files takes a title that already is what
+/// was said, and never that of other files.
 fn claim_titles(groups: &[Group], titles: &HashMap<i64, Title>, targets: &mut [Option<i64>]) {
     let mut claims = Vec::new();
     for (index, group) in groups.iter().enumerate() {
+        let said = said_of(group);
         let mut counts: HashMap<i64, usize> = HashMap::new();
-        for known in group.files.iter().filter_map(|(_, e)| e.known.as_ref()) {
-            *counts.entry(known.title_id).or_default() += 1;
+        for (_, entry) in &group.files {
+            if let Some(known) = &entry.known {
+                if entry.said.is_none() || said.is_some() {
+                    *counts.entry(known.title_id).or_default() += 1;
+                }
+            }
         }
         for (id, count) in counts {
-            if let Some(title) = titles.get(&id).filter(|t| t.kind == group.kind.as_str()) {
+            let fits = |title: &&Title| {
+                title.kind == group.kind.as_str()
+                    && said.is_none_or(|said| match said.tmdb_id {
+                        Some(tmdb_id) => title.tmdb_id == Some(tmdb_id),
+                        None => title.name_key == group.name_key,
+                    })
+            };
+            if let Some(title) = titles.get(&id).filter(fits) {
                 claims.push((Reverse(title.locked), Reverse(count), index, id));
             }
         }
@@ -137,6 +167,10 @@ fn claim_titles(groups: &[Group], titles: &HashMap<i64, Title>, targets: &mut [O
             *target = by_name
                 .get(&(group.kind.as_str(), group.name_key.as_str()))
                 .copied()
+                .filter(|id| {
+                    let other = said_of(group).and_then(|said| said.tmdb_id);
+                    other.is_none() || titles.get(id).is_some_and(|t| t.tmdb_id == other)
+                })
                 .filter(|id| taken.insert(*id));
         }
     }
@@ -181,7 +215,9 @@ fn rename(
         if !same {
             // The better name may find what the old one did not.
             tx.execute(
-                "UPDATE titles SET fetched_at = NULL WHERE id = ?1 AND tmdb_id IS NULL",
+                "UPDATE titles SET fetched_at = NULL, matcher = 0
+                 WHERE id = ?1 AND match_locked = 0 AND reviewed = 0
+                   AND (tmdb_id IS NULL OR doubt IS NOT NULL)",
                 [id],
             )?;
             forget_wrong_match(tx, id, group.year)?;
@@ -226,7 +262,7 @@ fn forget_wrong_match(tx: &Transaction<'_>, id: i64, year: Option<u16>) -> AppRe
     if matched.is_some_and(|matched| (matched - i64::from(year)).abs() > 1) {
         tx.execute(
             "UPDATE titles SET tmdb_id = NULL, fetched_at = NULL
-             WHERE id = ?1 AND match_locked = 0",
+             WHERE id = ?1 AND match_locked = 0 AND reviewed = 0",
             [id],
         )?;
     }
@@ -252,7 +288,10 @@ fn retire(tx: &Transaction<'_>, moves: &BTreeMap<i64, BTreeMap<i64, usize>>) -> 
 }
 
 fn load_titles(tx: &Transaction<'_>) -> AppResult<HashMap<i64, Title>> {
-    let mut statement = tx.prepare("SELECT id, kind, name_key, match_locked FROM titles")?;
+    let mut statement = tx.prepare(
+        "SELECT id, kind, name_key, match_locked OR reviewed, tmdb_id
+         FROM titles",
+    )?;
     let rows = statement.query_map([], |row| {
         Ok((
             row.get(0)?,
@@ -260,15 +299,16 @@ fn load_titles(tx: &Transaction<'_>) -> AppResult<HashMap<i64, Title>> {
                 kind: row.get(1)?,
                 name_key: row.get(2)?,
                 locked: row.get(3)?,
+                tmdb_id: row.get(4)?,
             },
         ))
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-fn load_joined(tx: &Transaction<'_>) -> AppResult<HashMap<String, i64>> {
-    let mut statement = tx.prepare("SELECT name_key, title_id FROM joined_shows")?;
-    let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+fn load_joined(tx: &Transaction<'_>) -> AppResult<HashMap<(String, String), i64>> {
+    let mut statement = tx.prepare("SELECT kind, name_key, title_id FROM joined_titles")?;
+    let rows = statement.query_map([], |row| Ok(((row.get(0)?, row.get(1)?), row.get(2)?)))?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 

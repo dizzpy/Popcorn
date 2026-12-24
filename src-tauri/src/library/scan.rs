@@ -7,10 +7,11 @@ use std::time::UNIX_EPOCH;
 use rusqlite::{Connection, Transaction};
 use walkdir::{DirEntry, WalkDir};
 
-use super::assign::{assign, Entry, KnownFile};
+use super::answers::{self, AnswerKind, Answered};
+use super::assign::{assign, Entry, KnownFile, Said};
 use super::group::group;
 use super::parse;
-use crate::db::join::join_same_shows;
+use crate::db::join::join_same_titles;
 use crate::error::{AppError, AppResult};
 
 #[derive(Debug)]
@@ -108,15 +109,28 @@ pub fn walk(root: &Path, mut on_found: impl FnMut(usize)) -> AppResult<Walk> {
 ///
 /// Every file is grouped again each time, not only the changed ones: which show
 /// an episode belongs to can depend on the files around it. This is also how a
-/// library from an older version is corrected.
+/// library from an older version is corrected. What the user said about a file
+/// is kept apart from that, so no clue can change it.
 pub fn apply(conn: &mut Connection, walk: Walk, now: i64) -> AppResult<ScanSummary> {
     let tx = conn.transaction()?;
     let mut known = known_files(&tx)?;
     let mut summary = ScanSummary::default();
+    let answers = answers::load(&tx)?;
     let mut entries = Vec::new();
 
     for file in walk.files {
         let old = known.remove(&file.path);
+        let is_hidden = answers
+            .get(&file.path)
+            .is_some_and(|answer| answer.kind == AnswerKind::Hidden);
+        if is_hidden {
+            // It stays in the database, so it can come back with its progress.
+            if let Some(old) = old.filter(|old| !old.missing) {
+                tx.execute("UPDATE files SET missing = 1 WHERE id = ?1", [old.id])?;
+                summary.missing += 1;
+            }
+            continue;
+        }
         let changed = !old
             .as_ref()
             .is_some_and(|old| !old.missing && old.size == file.size && old.mtime == file.mtime);
@@ -129,6 +143,7 @@ pub fn apply(conn: &mut Connection, walk: Walk, now: i64) -> AppResult<ScanSumma
             file,
             known: old,
             changed,
+            said: None,
         });
     }
 
@@ -151,6 +166,7 @@ pub fn apply(conn: &mut Connection, walk: Walk, now: i64) -> AppResult<ScanSumma
                 },
                 known: Some(old),
                 changed: false,
+                said: None,
             });
         } else {
             tx.execute("UPDATE files SET missing = 1 WHERE id = ?1", [old.id])?;
@@ -159,18 +175,79 @@ pub fn apply(conn: &mut Connection, walk: Walk, now: i64) -> AppResult<ScanSumma
     }
 
     entries.sort_by(|a, b| a.file.path.cmp(&b.file.path));
-    let groups = group(entries.into_iter().filter_map(|entry| {
+    let mut answered = Vec::new();
+    let mut chosen = Vec::new();
+    let mut unanswered = Vec::new();
+    for mut entry in entries {
+        match answers.get(&entry.file.path) {
+            Some(answer) => {
+                if let AnswerKind::Is(kind) = answer.kind {
+                    entry.said = Some(Said {
+                        tmdb_id: answer.tmdb_id,
+                    });
+                    chosen.push((entry.file.path.clone(), answer.tmdb_id));
+                    answered.push(Answered {
+                        kind,
+                        answer: answer.clone(),
+                        entry,
+                    });
+                }
+            }
+            None => unanswered.push(entry),
+        }
+    }
+    let mut groups = group(unanswered.into_iter().filter_map(|entry| {
         let media = parse::parse(&entry.file.parse_path)?;
         Some((media, entry.file.parse_path.clone(), entry))
     }));
+    answers::place(&tx, &mut groups, answered)?;
     summary.regrouped = assign(&tx, &groups, now)?;
+    answers::settle(&tx, &chosen)?;
     tx.execute(
         "DELETE FROM titles WHERE id NOT IN (SELECT title_id FROM files)",
         [],
     )?;
-    summary.regrouped += join_same_shows(&tx)?;
+    summary.regrouped += join_same_titles(&tx)?;
     tx.commit()?;
     Ok(summary)
+}
+
+/// Groups the files again from what the database says is on disk, to apply an
+/// answer at once. `back` are files that were hidden until now.
+pub fn regroup(
+    conn: &mut Connection,
+    root: &Path,
+    back: &[String],
+    now: i64,
+) -> AppResult<ScanSummary> {
+    let parent = root.parent().unwrap_or(root);
+    let files = {
+        let mut statement =
+            conn.prepare("SELECT path, size, mtime, missing FROM files ORDER BY path")?;
+        let rows = statement.query_map([], |row| {
+            let path: String = row.get(0)?;
+            let file = FoundFile {
+                parse_path: parse_path(parent, Path::new(&path)),
+                path,
+                size: row.get(1)?,
+                mtime: row.get(2)?,
+            };
+            Ok((file, row.get::<_, bool>(3)?))
+        })?;
+        rows.filter(|row| {
+            row.as_ref().map_or(true, |(file, missing)| {
+                !missing || back.contains(&file.path)
+            })
+        })
+        .map(|row| row.map(|(file, _)| file))
+        .collect::<Result<Vec<_>, _>>()?
+    };
+    let walk = Walk {
+        files,
+        unreadable: Vec::new(),
+        parent: parent.to_path_buf(),
+    };
+    apply(conn, walk, now)
 }
 
 fn known_files(tx: &Transaction<'_>) -> AppResult<HashMap<String, KnownFile>> {

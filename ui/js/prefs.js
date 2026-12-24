@@ -6,6 +6,8 @@ const STORAGE_KEY = 'popcorn.prefs';
 const DEFAULTS = {
   /** On Home, show "Title: Subtitle" as a big title over a smaller subtitle. */
   splitTitles: true,
+  /** What the note about files to check has already told. */
+  reviewSeen: [],
 };
 
 function saved() {

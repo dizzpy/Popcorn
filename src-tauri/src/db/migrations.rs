@@ -8,6 +8,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema.sql"),
     include_str!("002_player.sql"),
     include_str!("003_joined_shows.sql"),
+    include_str!("004_review.sql"),
 ];
 
 /// True for a library made by an older version.

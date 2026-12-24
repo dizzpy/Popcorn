@@ -582,6 +582,17 @@ export default {
     };
     const reload = async () => show(await api.getSettings());
 
+    const reviewNote = h('p', { class: 'set-note', text: 'Files that Popcorn is not sure about.' });
+    api
+      .listReview()
+      .then(({ items }) => {
+        const number = items.length;
+        reviewNote.textContent = number
+          ? `${number} ${number === 1 ? 'title needs' : 'titles need'} a look.`
+          : 'Nothing needs a look right now.';
+      })
+      .catch(() => {});
+
     const action = (label, focus, run, success, props = {}) => {
       const el = button(label, {
         variant: 'btn-sm',
@@ -641,6 +652,15 @@ export default {
             scanNote,
             action('Rescan now', 'rescan', () => api.rescan(), 'Rescan started.', {
               icon: 'refresh',
+            }),
+          ),
+          row(
+            'Check files',
+            reviewNote,
+            button('Open', {
+              variant: 'btn-sm',
+              dataset: { focusKey: 'settings:review' },
+              onClick: () => ctx.navigate('review'),
             }),
           ),
         ),

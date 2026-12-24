@@ -19,6 +19,8 @@ use crate::tmdb::queue::{Job, Throttle};
 use crate::tmdb::refresh::{self, Mode, Outcome};
 
 pub const LIBRARY_UPDATED: &str = "library://updated";
+/// Nothing is being looked up any more, so what is left needs the user.
+const LIBRARY_SETTLED: &str = "library://settled";
 const SCAN_PROGRESS: &str = "scan://progress";
 const PROGRESS_EVERY: usize = 25;
 /// Each worker makes one request at a time.
@@ -65,7 +67,14 @@ pub fn start_scan(app: &AppHandle) {
                 error,
             },
         );
+        if state_is_idle(&app) {
+            emit(&app, LIBRARY_SETTLED, ());
+        }
     });
+}
+
+fn state_is_idle(app: &AppHandle) -> bool {
+    app.state::<AppState>().metadata_queue.is_idle()
 }
 
 fn run_scan(app: &AppHandle, found: &mut usize) -> AppResult<()> {
@@ -151,6 +160,9 @@ fn metadata_worker(app: &AppHandle, throttle: &Mutex<Throttle>) {
         let idle = state.metadata_queue.finish(job);
         if throttle.record(changed, idle, Instant::now()) {
             notify_library_updated(app);
+        }
+        if idle {
+            emit(app, LIBRARY_SETTLED, ());
         }
     }
 }
