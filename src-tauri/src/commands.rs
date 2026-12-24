@@ -3,14 +3,15 @@
 //! `async` keeps them off the main thread. The contract with the UI is
 //! described in `docs/API.md`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, DragDropEvent, Emitter, Manager, State, Window, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
 use crate::db::metadata;
 use crate::db::queries::{self, ContinueItem, TitleDetails, TitleSummary};
+use crate::db::review::{self, NewAnswer, Review};
 use crate::error::{AppError, AppResult};
 use crate::library::group::TitleKind;
 use crate::platform::shell;
@@ -182,6 +183,14 @@ fn saved_client(state: &AppState) -> AppResult<Client> {
     Ok(Client::new(&key))
 }
 
+fn kind_from(kind: &str) -> AppResult<TitleKind> {
+    match kind {
+        "movie" => Ok(TitleKind::Movie),
+        "show" => Ok(TitleKind::Show),
+        _ => Err(AppError::NotFound),
+    }
+}
+
 #[derive(Serialize)]
 pub struct TmdbSearchHit {
     tmdb_id: i64,
@@ -197,11 +206,7 @@ pub fn tmdb_search(
     kind: String,
     query: String,
 ) -> AppResult<Vec<TmdbSearchHit>> {
-    let kind = match kind.as_str() {
-        "movie" => TitleKind::Movie,
-        "show" => TitleKind::Show,
-        _ => return Err(AppError::NotFound),
-    };
+    let kind = kind_from(&kind)?;
     let query = query.trim();
     if query.is_empty() {
         return Ok(Vec::new());
@@ -227,6 +232,104 @@ pub fn fix_match(
     tmdb_id: i64,
 ) -> AppResult<()> {
     refetch(&app, &state, title_id, Mode::Fix(tmdb_id))
+}
+
+#[derive(Serialize)]
+pub struct ReviewList {
+    #[serde(flatten)]
+    review: Review,
+    /// More may be found out by itself.
+    checking: bool,
+}
+
+/// What Popcorn is not sure about.
+#[tauri::command(async)]
+pub fn list_review(state: State<'_, AppState>) -> AppResult<ReviewList> {
+    let root = review_root(&state)?;
+    let review = review::review(&state.db(), &root)?;
+    Ok(ReviewList {
+        review,
+        checking: !state.metadata_queue.is_idle(),
+    })
+}
+
+fn review_root(state: &AppState) -> AppResult<PathBuf> {
+    Ok(jobs::media_folder(state)?.unwrap_or_default())
+}
+
+/// The titles are right as they are.
+#[tauri::command(async)]
+pub fn review_accept(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    title_ids: Vec<i64>,
+) -> AppResult<()> {
+    state.with_db(|db| review::accept(db, &title_ids))?;
+    jobs::notify_library_updated(&app);
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewAnswer {
+    kind: String,
+    title: String,
+    year: Option<u16>,
+    tmdb_id: Option<i64>,
+    season: Option<u32>,
+    episode: Option<u32>,
+}
+
+/// The files are this movie, or episodes of this show.
+#[tauri::command(async)]
+pub fn review_answer(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    file_ids: Vec<i64>,
+    answer: ReviewAnswer,
+) -> AppResult<()> {
+    let answer = NewAnswer {
+        kind: kind_from(&answer.kind)?,
+        title: answer.title,
+        year: answer.year,
+        tmdb_id: answer.tmdb_id,
+        season: answer.season,
+        episode: answer.episode,
+    };
+    let root = review_root(&state)?;
+    state.with_db(|db| review::answer(db, &root, &file_ids, &answer, unix_now()))?;
+    library_regrouped(&app);
+    Ok(())
+}
+
+/// The files are neither movies nor episodes.
+#[tauri::command(async)]
+pub fn review_hide(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    file_ids: Vec<i64>,
+) -> AppResult<()> {
+    let root = review_root(&state)?;
+    state.with_db(|db| review::hide(db, &root, &file_ids, unix_now()))?;
+    library_regrouped(&app);
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn review_unhide(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    paths: Vec<String>,
+) -> AppResult<()> {
+    let root = review_root(&state)?;
+    state.with_db(|db| review::unhide(db, &root, &paths, unix_now()))?;
+    library_regrouped(&app);
+    Ok(())
+}
+
+fn library_regrouped(app: &AppHandle) {
+    jobs::notify_library_updated(app);
+    jobs::queue_metadata(app);
 }
 
 #[tauri::command(async)]

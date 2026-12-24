@@ -246,6 +246,73 @@
 .dialog.busy .matches { opacity: .5; pointer-events: none; }
 .dialog-foot { display: flex; justify-content: flex-end; }
 
+/* ───────── Files to check ───────── */
+.review { display: grid; grid-template-columns: minmax(240px, 340px) minmax(0, 1fr); gap: 28px; align-items: start; }
+.review > nav { position: sticky; top: 88px; max-height: calc(100vh - 116px); overflow: auto; scrollbar-width: none; }
+.review > nav::-webkit-scrollbar { display: none; }
+.review-list { display: grid; gap: 2px; margin: 0; padding: 2px; list-style: none; }
+.review-row { width: 100%; display: grid; grid-template-columns: 38px minmax(0, 1fr); gap: 12px; align-items: center; padding: 8px 10px; border: 0; border-radius: 12px; background: none; text-align: left; cursor: pointer; }
+.review-row:hover { background: var(--curtain); }
+.review-row[aria-current='true'] { background: var(--seat); }
+.review-row .art { width: 38px; aspect-ratio: 2 / 3; border-radius: 5px; }
+.review-row b { display: block; overflow: hidden; font-size: 14px; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+.review-row small { font-size: 12.5px; color: var(--smoke); }
+.review-detail { scroll-margin-top: 88px; padding: 28px; border-radius: 22px; background: var(--curtain); box-shadow: 0 0 0 1px var(--line); transition: opacity .15s; }
+.review-detail.busy { opacity: .5; pointer-events: none; }
+.review-guess { display: flex; gap: 28px; align-items: start; }
+.review-guess > .art { flex: none; width: clamp(120px, 15vw, 190px); aspect-ratio: 2 / 3; border-radius: 12px; box-shadow: 0 16px 40px -14px rgb(var(--c-black) / .7); }
+.review-text { flex: 1; min-width: 0; }
+.review-text h2 { margin: 0; font-size: 26px; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; text-wrap: balance; }
+.review-why { margin: 8px 0 18px; font-size: 15px; color: var(--smoke); overflow-wrap: anywhere; }
+.review-file { display: flex; gap: 12px; align-items: center; padding: 11px 14px; border-radius: 12px; background: var(--velvet); }
+.review-file .icon { flex: none; width: 20px; height: 20px; color: var(--smoke); }
+.review-file span { min-width: 0; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.review-file b { display: block; font-size: 14px; font-weight: 550; }
+.review-file small { font-size: 12.5px; color: var(--smoke); }
+.review-overview { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; margin: 16px 0 0; font-size: 14px; line-height: 1.5; color: var(--smoke); }
+.review-numbers { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 18px 0 0; }
+.review-numbers label { display: grid; gap: 5px; font-size: 13px; color: var(--smoke); }
+.review-numbers .field { appearance: textfield; -moz-appearance: textfield; width: 104px; background: var(--velvet); color: var(--kernel); }
+.review-numbers .field::-webkit-inner-spin-button { appearance: none; -webkit-appearance: none; margin: 0; }
+.review-numbers .review-together { display: flex; gap: 8px; align-items: center; min-height: 40px; font-size: 14px; cursor: pointer; }
+.review-together input { width: 16px; height: 16px; accent-color: var(--butter); }
+.review-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+.review-detail > h3 { margin: 30px 0 14px; padding-top: 24px; border-top: 1px solid var(--line); font-size: 16px; font-weight: 650; }
+.review-detail > h3 + div:not(:empty) { margin: -8px 0 16px; }
+.picker-bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.picker-bar .seg { background: var(--velvet); }
+.picker-search { position: relative; flex: 1 1 220px; max-width: 420px; }
+.picker-search .icon { position: absolute; left: 13px; top: 11px; width: 18px; height: 18px; color: var(--smoke); pointer-events: none; }
+.picker-search .field { width: 100%; padding-left: 40px; background: var(--velvet); }
+.picker .field-status { color: var(--smoke); }
+.picker .field-status.error { color: var(--danger); }
+.choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 18px 14px; margin: 16px 0 0; padding: 0; list-style: none; }
+.choice { width: 100%; padding: 0; border: 0; border-radius: 10px; background: none; text-align: left; cursor: pointer; }
+.choice > .art, .choice-plain { width: 100%; aspect-ratio: 2 / 3; margin-bottom: 8px; border-radius: 10px; }
+.choice-plain { display: grid; place-items: center; background: var(--velvet); color: var(--smoke); box-shadow: inset 0 0 0 1px var(--line); }
+.choice-plain .icon { width: 26px; height: 26px; }
+.choice:hover > :first-child { box-shadow: 0 0 0 2px var(--butter); }
+.choice b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 13.5px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
+.choice > span:last-child { font-size: 12.5px; color: var(--smoke); }
+.review-hidden { margin-top: 32px; }
+.review-hidden summary { width: max-content; font-size: 14px; font-weight: 600; color: var(--smoke); cursor: pointer; }
+.review-hidden ul { max-width: 860px; margin: 8px 0 0; padding: 0; list-style: none; }
+.review-hidden li { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 10px 0; }
+.review-hidden li > span { min-width: 0; overflow-wrap: anywhere; }
+.review-hidden b { display: block; font-weight: 500; font-size: 14px; }
+.review-hidden small { font-size: 13px; color: var(--smoke); }
+@media (max-width: 900px) {
+  .review { grid-template-columns: minmax(0, 1fr); }
+  .review > nav { position: static; max-height: 210px; }
+  .review-guess { gap: 20px; }
+  .review-detail { padding: 20px; }
+}
+
+.notice { position: fixed; z-index: 150; right: 28px; bottom: 28px; display: flex; align-items: center; gap: 10px; max-width: calc(100% - 56px); padding: 12px 12px 12px 18px; border-radius: 999px; background: var(--curtain); color: var(--kernel); font-size: 14px; font-weight: 600; box-shadow: 0 20px 50px -10px rgb(var(--c-black) / .6), 0 0 0 1px var(--line); animation: toast-in .25s var(--ease); }
+.notice > .icon { flex: none; width: 18px; height: 18px; color: var(--butter); }
+.notice .btn-play { margin-left: 6px; }
+html.playing .notice { display: none; }
+
 /* ───────── Toasts ───────── */
 .toasts { position: fixed; z-index: 200; left: 50%; bottom: 28px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; width: max-content; max-width: calc(100% - 32px); }
 .toast { display: flex; gap: 8px; align-items: center; padding: 12px 18px; border-radius: 999px; background: var(--kernel); color: var(--velvet); font-weight: 600; font-size: 14px; box-shadow: 0 20px 40px -10px rgb(var(--c-black) / .6); cursor: pointer; animation: toast-in .25s var(--ease); }

@@ -8,8 +8,8 @@ use std::sync::LazyLock;
 use regex::{Captures, Regex};
 
 use super::names::{
-    before_tags, clean, has_tag, is_only_tags, pattern, plain_letters, same_name, split_title,
-    strip_wrapping,
+    before_first_tag, before_tags, clean, has_tag, is_only_tags, pattern, plain_letters, same_name,
+    split_title, strip_wrapping,
 };
 
 const VIDEO_EXTENSIONS: &[&str] = &[
@@ -17,6 +17,7 @@ const VIDEO_EXTENSIONS: &[&str] = &[
 ];
 const SAMPLE_MAX_BYTES: u64 = 200 * 1024 * 1024;
 const FIRST_SEASON: u32 = 1;
+const MIN_EPISODE_NAME: usize = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParsedMedia {
@@ -138,6 +139,58 @@ pub fn parse(path: &Path) -> Option<ParsedMedia> {
         Some(marker) => episode_of(marker, &folders),
         None => movie_of(stem, &folders),
     })
+}
+
+/// The name of an episode, if it stands behind the number: `S01E02 - The Door`.
+pub fn episode_name(path: &Path) -> Option<String> {
+    let stem = plain_letters(path.file_stem()?.to_str()?);
+    let stem = strip_wrapping(without_extensions(&stem));
+    let found = SEASON_EPISODE
+        .find(stem)
+        .or_else(|| CROSS.find(stem))
+        .or_else(|| EPISODE_ONLY.find(stem))
+        .or_else(|| FIRST_NUMBER.find(stem))?;
+    let rest = &stem[found.end()..];
+    if clean(before_first_tag(rest)).is_empty() {
+        return None;
+    }
+    let (name, _) = split_title(rest);
+    let name = name.trim_start_matches([' ', '·', '•']).to_string();
+    // Short leftovers such as `v2` are no names.
+    (name.chars().filter(|c| c.is_alphabetic()).count() >= MIN_EPISODE_NAME).then_some(name)
+}
+
+/// The movie named by the folder, if the file names another one: `Skull.2022`
+/// in `Prey (2022)`.
+pub fn other_movie_in_folder(path: &Path) -> Option<String> {
+    let folder = plain_letters(path.parent()?.file_name()?.to_str()?);
+    let (named, folder_year) = split_title(&folder);
+    let folder_year = folder_year?;
+    let stem = plain_letters(path.file_stem()?.to_str()?);
+    let (title, year) = split_title(without_extensions(&stem));
+    let short = |name: &str| -> String {
+        let letters = name.chars().filter(|c| c.is_alphanumeric());
+        letters.flat_map(char::to_lowercase).collect()
+    };
+    let (a, b) = (short(&named), short(&title));
+    let related = a.is_empty() || b.is_empty() || a.contains(&b) || b.contains(&a);
+    let same_year = year.is_none_or(|year| year.abs_diff(folder_year) <= 1);
+    (!related || !same_year).then_some(named)
+}
+
+/// The show and season of a file that must be an episode, because it is in a
+/// season folder, but does not say which one.
+pub fn unnumbered_episode(path: &Path) -> Option<(String, u32)> {
+    let Some(ParsedMedia::Movie { year: None, .. }) = parse(path) else {
+        return None;
+    };
+    let folders: Vec<String> = path
+        .parent()?
+        .components()
+        .filter_map(|c| c.as_os_str().to_str().map(plain_letters))
+        .collect();
+    let season = season_in(folders.last()?)?;
+    Some((show_folder(&folders)?.0, season))
 }
 
 /// `Name.mp4.mkv` is still just `Name`.
@@ -457,6 +510,46 @@ mod tests {
             ("Alien (Directors Cut) (1979).mkv", movie("Alien", 1979)),
             ("Wide.1920x1080.mkv", movie("Wide 1920x1080", None)),
         ]);
+    }
+
+    #[test]
+    fn episode_names() {
+        for (file, name) in [
+            (
+                "Show S01E09 The Long Way Home.mkv",
+                Some("The Long Way Home"),
+            ),
+            ("Show.S01.E09.The.Door.1080p.WEB-DL.mkv", Some("The Door")),
+            ("Show S01 E09 · Last One.mkv", Some("Last One")),
+            ("09 - The Door.mkv", Some("The Door")),
+            ("Show.S01E09.1080p.WEB-DL.x264-GRP.mkv", None),
+            ("Show S01E09.mkv", None),
+        ] {
+            assert_eq!(episode_name(Path::new(file)).as_deref(), name, "{file}");
+        }
+    }
+
+    #[test]
+    fn a_folder_can_name_another_movie() {
+        let found = |path| other_movie_in_folder(Path::new(path));
+        let hunt = Some("Hunt".to_string());
+        assert_eq!(found("Movies/Hunt (2022)/Skull.2022.1080p.mkv"), hunt);
+        assert_eq!(found("Movies/Hunt (2022)/Hunt.1987.mkv"), hunt);
+        assert_eq!(found("Movies/Hunt (2022)/The.Hunt.2022.1080p.mkv"), None);
+        assert_eq!(found("Movies/Hunt (2022)/hunt.mkv"), None);
+        assert_eq!(found("Movies/Hunt (2022)/Hunt.2021.mkv"), None);
+        assert_eq!(found("Movies/Action/Skull.2022.mkv"), None);
+    }
+
+    #[test]
+    fn episodes_without_a_number_are_noticed() {
+        let found = |path| unnumbered_episode(Path::new(path));
+        let show = Some(("Show".to_string(), 2));
+        assert_eq!(found("TV/Show/Season 2/The Door.mkv"), show);
+        assert_eq!(found("TV/Show/Season 2/The Door 2019.mkv"), None);
+        assert_eq!(found("TV/Show/Season 2/Extras/The Door.mkv"), None);
+        assert_eq!(found("TV/Show/Season 2/02 - The Door.mkv"), None);
+        assert_eq!(found("Movies/The Door.mkv"), None);
     }
 
     #[test]

@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use rusqlite::Connection;
 
-use crate::db::{self, join::join_same_shows};
+use crate::db::{self, join::join_same_titles};
 use crate::library::scan::{apply, FoundFile, ScanSummary, Walk};
 
 /// A library whose files exist only on paper.
@@ -208,7 +208,7 @@ fn the_same_match_with_the_same_episodes_stays_apart() {
     library.matched(1, 10, 2000);
     library.matched(2, 10, 2000);
     let tx = library.0.transaction().unwrap();
-    assert_eq!(join_same_shows(&tx).unwrap(), 0);
+    assert_eq!(join_same_titles(&tx).unwrap(), 0);
 }
 
 #[test]

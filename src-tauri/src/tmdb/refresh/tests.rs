@@ -32,7 +32,7 @@ fn movie_api<'a>() -> FakeApi<'a> {
     FakeApi::default()
         .json(
             "/search/movie?query=Heat&year=1995",
-            json!({"results": [{"id": 5, "title": "Heat"}]}),
+            json!({"results": [{"id": 5, "title": "Heat", "release_date": "1995-12-15"}]}),
         )
         .json(
             "/movie/5?append_to_response=credits,release_dates",
@@ -85,6 +85,82 @@ fn a_match_is_stored_once() {
     let outcome = refresh(&state, &api, MOVIE, Mode::Auto).unwrap();
     assert_eq!(outcome, Outcome::Skipped);
     assert_eq!(api.requests().len(), requests);
+}
+
+fn doubt(state: &AppState, id: i64) -> Option<String> {
+    state
+        .db()
+        .query_row("SELECT doubt FROM titles WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .unwrap()
+}
+
+#[test]
+fn another_year_is_in_doubt_until_the_user_decides() {
+    let dir = TempDir::new("refresh-doubt");
+    let state = state(&dir);
+    let old = json!({"results": [{"id": 5, "title": "Heat", "release_date": "1950-01-01"}]});
+    let api = FakeApi::default()
+        .json("/search/movie?query=Heat&year=1995", json!({"results": []}))
+        .json("/search/movie?query=Heat", old)
+        .json("/search/movie?query=Heat 1995", json!({"results": []}))
+        .json(
+            "/movie/5?append_to_response=credits,release_dates",
+            movie_details("Heat", "/p.jpg"),
+        );
+    refresh(&state, &api, MOVIE, Mode::Auto).unwrap();
+    assert_eq!(doubt(&state, MOVIE).as_deref(), Some("year"));
+    // Refreshing the details answers nothing.
+    refresh(&state, &api, MOVIE, Mode::Manual).unwrap();
+    assert_eq!(doubt(&state, MOVIE).as_deref(), Some("year"));
+
+    refresh(&state, &movie_api(), MOVIE, Mode::Fix(5)).unwrap();
+    assert_eq!(doubt(&state, MOVIE), None);
+}
+
+#[test]
+fn a_show_may_have_the_year_of_a_later_season() {
+    let dir = TempDir::new("refresh-season-year");
+    let show = |last: &str| {
+        let state = state(&dir);
+        state
+            .db()
+            .execute("UPDATE titles SET guessed_year = 2019 WHERE id = 1", [])
+            .unwrap();
+        let found = json!({"results": [{"id": 7, "name": "Dark", "first_air_date": "2017-12-01"}]});
+        let api = FakeApi::default()
+            .json(
+                "/search/tv?query=Dark&first_air_date_year=2019",
+                json!({"results": []}),
+            )
+            .json("/search/tv?query=Dark", found)
+            .json("/search/tv?query=Dark 2019", json!({"results": []}))
+            .json(
+                "/tv/7?append_to_response=credits",
+                json!({"name": "Dark", "first_air_date": "2017-12-01", "last_air_date": last}),
+            )
+            .json("/tv/7/season/1", json!({"episodes": []}));
+        refresh(&state, &api, SHOW, Mode::Auto).unwrap();
+        doubt(&state, SHOW)
+    };
+    assert_eq!(show("2020-06-27"), None);
+    assert_eq!(show("2018-06-27").as_deref(), Some("year"));
+}
+
+#[test]
+fn a_match_made_by_old_rules_is_searched_again() {
+    let dir = TempDir::new("refresh-rules");
+    let state = state(&dir);
+    state
+        .db()
+        .execute(
+            "UPDATE titles SET tmdb_id = 99, metadata_json = '{\"title\":\"Wrong\"}', fetched_at = 0",
+            [],
+        )
+        .unwrap();
+    refresh(&state, &movie_api(), MOVIE, Mode::Auto).unwrap();
+    assert_eq!(details(&state, MOVIE).tmdb_id, Some(5));
 }
 
 #[test]

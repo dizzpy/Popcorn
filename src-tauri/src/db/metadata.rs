@@ -1,14 +1,31 @@
 //! The queries behind fetching and storing TMDB metadata.
 
+use std::path::Path;
+
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
-use super::join::join_same_shows;
+use super::join::join_same_titles;
 use crate::error::AppResult;
 use crate::library::group::TitleKind;
-use crate::tmdb::fetch::{Fetched, Image};
+use crate::library::parse::episode_name;
+use crate::tmdb::fetch::{Fetched, Image, LocalEpisode};
+use crate::tmdb::matcher::{Doubt, Match};
 use crate::tmdb::metadata::Metadata;
 
 const MAX_AGE_SECS: i64 = 30 * 24 * 60 * 60;
+/// Raise this when better rules should look at every match again.
+const MATCHER: i64 = 2;
+
+/// Where a match comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    /// The user picked it.
+    User,
+    /// It is the one the title already had.
+    Kept,
+    /// It was looked up just now.
+    Found(Option<Doubt>),
+}
 
 /// A title as it was when its fetch began.
 #[derive(Debug)]
@@ -19,9 +36,24 @@ pub struct Target {
     pub guessed_title: String,
     pub guessed_year: Option<i64>,
     pub tmdb_id: Option<i64>,
+    /// The user said it is right.
     match_locked: bool,
-    /// The (season, episode) pairs on disk.
-    pub episodes: Vec<(u32, u32)>,
+    /// Chosen by the rules of this version.
+    is_current: bool,
+    pub episodes: Vec<LocalEpisode>,
+}
+
+impl Target {
+    /// A title the user named or accepted takes no doubtful match.
+    pub fn accepts(&self, found: Match) -> bool {
+        found.doubt.is_none() || !self.match_locked
+    }
+
+    /// The TMDB entry it has, unless that has to be looked up again.
+    pub fn known_match(&self) -> Option<i64> {
+        self.tmdb_id
+            .filter(|_| self.match_locked || self.is_current)
+    }
 }
 
 fn kind_of(kind: &str) -> TitleKind {
@@ -44,9 +76,10 @@ pub fn title_kind(conn: &Connection, id: i64) -> AppResult<Option<TitleKind>> {
 pub fn target(conn: &Connection, id: i64) -> AppResult<Option<Target>> {
     let target = conn
         .query_row(
-            "SELECT kind, name_key, guessed_title, guessed_year, tmdb_id, match_locked
+            "SELECT kind, name_key, guessed_title, guessed_year, tmdb_id,
+                    match_locked OR reviewed, matcher = ?2
              FROM titles WHERE id = ?1",
-            [id],
+            [id, MATCHER],
             |row| {
                 Ok(Target {
                     id,
@@ -56,6 +89,7 @@ pub fn target(conn: &Connection, id: i64) -> AppResult<Option<Target>> {
                     guessed_year: row.get(3)?,
                     tmdb_id: row.get(4)?,
                     match_locked: row.get(5)?,
+                    is_current: row.get(6)?,
                     episodes: Vec::new(),
                 })
             },
@@ -65,12 +99,20 @@ pub fn target(conn: &Connection, id: i64) -> AppResult<Option<Target>> {
         return Ok(None);
     };
     let mut statement = conn.prepare(
-        "SELECT DISTINCT season, episode FROM files
+        // The larger of two copies is the one that is shown.
+        "SELECT season, episode, path FROM files
          WHERE title_id = ?1 AND missing = 0 AND season IS NOT NULL AND episode IS NOT NULL
-         ORDER BY season, episode",
+         ORDER BY season, episode, size DESC, path",
     )?;
-    let rows = statement.query_map([id], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    let rows = statement.query_map([id], |row| {
+        Ok(LocalEpisode {
+            season: row.get(0)?,
+            episode: row.get(1)?,
+            name: episode_name(Path::new(&row.get::<_, String>(2)?)),
+        })
+    })?;
     target.episodes = rows.collect::<Result<_, _>>()?;
+    target.episodes.dedup_by_key(|e| (e.season, e.episode));
     Ok(Some(target))
 }
 
@@ -108,7 +150,7 @@ pub fn mark_attempted(conn: &Connection, target: &Target, now: i64) -> AppResult
     conn.execute(
         "UPDATE titles SET fetched_at = ?1
          WHERE id = ?2 AND kind = ?3 AND name_key = ?4
-           AND tmdb_id IS ?5 AND match_locked = ?6",
+           AND tmdb_id IS ?5 AND (match_locked OR reviewed) = ?6",
         params![
             now,
             target.id,
@@ -134,7 +176,7 @@ struct Previous {
 fn previous(tx: &Transaction<'_>, target: &Target) -> AppResult<Option<Previous>> {
     Ok(tx
         .query_row(
-            "SELECT tmdb_id, match_locked, metadata_json, poster_path, backdrop_path
+            "SELECT tmdb_id, match_locked OR reviewed, metadata_json, poster_path, backdrop_path
              FROM titles WHERE id = ?1 AND kind = ?2 AND name_key = ?3",
             params![target.id, target.kind.as_str(), target.name_key],
             |row| {
@@ -164,15 +206,19 @@ fn image_path(new: &Image, old: Option<String>) -> Option<String> {
 /// before, images that could not be fetched keep their old copies; otherwise
 /// everything about the old match is replaced.
 ///
-/// `lock_match` is for the user's own choice, which always wins. Any other
-/// result is discarded (returning false) if the match changed during the fetch.
+/// The user's own choice always wins. Any other result is discarded (returning false) if the match changed during the fetch.
 pub fn save(
     conn: &mut Connection,
     target: &Target,
     fetched: &Fetched,
     fetched_at: i64,
-    lock_match: bool,
+    choice: Choice,
 ) -> AppResult<bool> {
+    let lock_match = choice == Choice::User;
+    let doubt = match choice {
+        Choice::Found(doubt) => doubt.map(Doubt::as_str),
+        Choice::User | Choice::Kept => None,
+    };
     let tx = conn.transaction()?;
     let Some(old) = previous(&tx, target)? else {
         return Ok(false);
@@ -203,7 +249,8 @@ pub fn save(
 
     tx.execute(
         "UPDATE titles SET tmdb_id = ?1, match_locked = MAX(match_locked, ?2),
-           metadata_json = ?3, poster_path = ?4, backdrop_path = ?5, fetched_at = ?6
+           metadata_json = ?3, poster_path = ?4, backdrop_path = ?5, fetched_at = ?6,
+           matcher = ?8, doubt = CASE WHEN ?9 THEN doubt ELSE ?10 END
          WHERE id = ?7",
         params![
             fetched.tmdb_id,
@@ -212,10 +259,21 @@ pub fn save(
             poster,
             backdrop,
             fetched_at,
-            target.id
+            target.id,
+            MATCHER,
+            choice == Choice::Kept,
+            doubt
         ],
     )?;
 
+    if lock_match {
+        // Later scans must not go back to what was said about its files before.
+        tx.execute(
+            "UPDATE file_answers SET tmdb_id = ?2
+             WHERE kind = ?3 AND path IN (SELECT path FROM files WHERE title_id = ?1)",
+            params![target.id, fetched.tmdb_id, target.kind.as_str()],
+        )?;
+    }
     if !same_match {
         tx.execute("DELETE FROM episode_meta WHERE title_id = ?1", [target.id])?;
     }
@@ -236,9 +294,7 @@ pub fn save(
             ],
         )?;
     }
-    if target.kind == TitleKind::Show {
-        join_same_shows(&tx)?;
-    }
+    join_same_titles(&tx)?;
     tx.commit()?;
     Ok(true)
 }

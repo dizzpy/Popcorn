@@ -13,6 +13,7 @@ import {
 import { state } from './state.js';
 import { currentTheme, syncWindowTheme, THEME_CHANGED, toggleTheme } from './theme.js';
 import { moveFocus } from './components/keyboard-nav.js';
+import { checkReview } from './components/review-notice.js';
 import { scanStatus } from './components/scan-status.js';
 import { toast, toastError } from './components/toast.js';
 import detailsMovie from './views/details-movie.js';
@@ -28,6 +29,7 @@ import {
   playerCommand,
   playerKey,
 } from './views/player.js';
+import review from './views/review.js';
 import search from './views/search.js';
 import settings from './views/settings.js';
 import shows from './views/shows.js';
@@ -41,6 +43,7 @@ const VIEWS = {
   shows,
   search,
   settings,
+  review,
   movie: detailsMovie,
   show: detailsShow,
 };
@@ -247,6 +250,19 @@ function libraryUpdated() {
   }, wait);
 }
 
+/** Tells about files to check, at a moment that does not disturb. */
+function librarySettled() {
+  // The review screen shows the same, and its "Still looking" text is done.
+  if (current()?.name === 'review' && !state.playing) refresh();
+  checkReview({
+    isBusy: () =>
+      state.playing ||
+      Boolean(document.querySelector('dialog[open]')) ||
+      ['review', 'onboarding'].includes(current()?.name),
+    open: () => navigate('review'),
+  }).catch((error) => console.warn('could not check the library', error));
+}
+
 /** Screens whose artwork runs underneath a see-through header. */
 const IMMERSIVE = new Set(['home', 'movie', 'show']);
 
@@ -440,6 +456,7 @@ async function boot() {
     const onScan = scanStatus();
     await Promise.all([
       listen('library://updated', libraryUpdated),
+      listen('library://settled', librarySettled),
       listen('scan://progress', onScan),
       initPlayer({ onClosed: refresh }),
       listen('menu://command', onMenuCommand),
@@ -448,6 +465,8 @@ async function boot() {
     state.settings = saved;
     state.version = info.version;
     start();
+    // A quick scan is over before this page can hear about it.
+    librarySettled();
   } catch (error) {
     showFailure(error, () => window.location.reload());
   }

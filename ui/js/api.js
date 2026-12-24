@@ -38,6 +38,12 @@ export const api = {
 
   tmdbSearch: (kind, query) => invoke('tmdb_search', { kind, query }),
   fixMatch: (titleId, tmdbId) => invoke('fix_match', { titleId, tmdbId }),
+  listReview: () => invoke('list_review'),
+  reviewAccept: (titleIds) => invoke('review_accept', { titleIds }),
+  /** `answer` is `{ kind, title, year, tmdbId, season, episode }`. */
+  reviewAnswer: (fileIds, answer) => invoke('review_answer', { fileIds, answer }),
+  reviewHide: (fileIds) => invoke('review_hide', { fileIds }),
+  reviewUnhide: (paths) => invoke('review_unhide', { paths }),
   refreshTitle: (titleId) => invoke('refresh_title', { titleId }),
   refreshAllMetadata: () => invoke('refresh_all_metadata'),
   clearImageCache: () => invoke('clear_image_cache'),

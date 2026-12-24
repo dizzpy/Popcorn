@@ -115,6 +115,12 @@ pub fn before_tags(text: &str) -> &str {
     &text[..start.unwrap_or(text.len())]
 }
 
+/// Empty if the details of the release come first.
+pub fn before_first_tag(text: &str) -> &str {
+    let start = TAG.captures(text).and_then(|c| c.get(1).map(|m| m.start()));
+    &text[..start.unwrap_or(text.len())]
+}
+
 /// True for a folder such as `1080p WEB-DL`, which names no title.
 pub fn is_only_tags(name: &str) -> bool {
     let mut rest = name.to_string();

@@ -91,6 +91,11 @@ impl JobQueue {
         inner.running.is_empty() && inner.pending.is_empty()
     }
 
+    pub fn is_idle(&self) -> bool {
+        let inner = lock(&self.inner);
+        inner.running.is_empty() && inner.pending.is_empty()
+    }
+
     /// Drops the waiting work because `job` showed that none of it can succeed.
     /// Does nothing if the queue has been reset since the job was taken.
     pub fn abort(&self, job: Job) {

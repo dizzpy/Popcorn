@@ -29,6 +29,11 @@ pub fn run() {
             #[cfg(debug_assertions)]
             let data_dir = player::smoke::data_dir().unwrap_or(data_dir);
             std::fs::create_dir_all(data_dir.join("images"))?;
+            // Pictures may only be shown from the usual folder, so a test build
+            // with its own folder has to allow that one.
+            #[cfg(debug_assertions)]
+            app.asset_protocol_scope()
+                .allow_directory(data_dir.join("images"), true)?;
             let db = db::open(&data_dir.join("popcorn.db"))?;
             app.manage(AppState::new(db, data_dir));
             if let Err(error) = jobs::start_watcher(app.handle()) {
@@ -65,6 +70,11 @@ pub fn run() {
             commands::open_external,
             commands::tmdb_search,
             commands::fix_match,
+            commands::list_review,
+            commands::review_accept,
+            commands::review_answer,
+            commands::review_hide,
+            commands::review_unhide,
             commands::refresh_title,
             commands::refresh_all_metadata,
             commands::clear_image_cache,
