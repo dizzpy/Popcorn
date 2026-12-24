@@ -42,10 +42,12 @@ impl Library {
     }
 
     fn id(&self, file: &str) -> i64 {
+        // The database has the separators of the system.
+        let file = file.replace('/', std::path::MAIN_SEPARATOR_STR);
         self.conn
             .query_row(
                 "SELECT id FROM files WHERE path LIKE '%' || ?1",
-                [Path::new(file).to_str()],
+                [file],
                 |row| row.get(0),
             )
             .unwrap()
